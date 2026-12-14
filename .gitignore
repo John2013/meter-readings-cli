@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.py[cod]
+.ruff_cache/
+.ty_cache/
+.pytest_cache/
+
+# Персональные данные: реальная конфигурация не коммитится
+config.toml

@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="ru">
+<body>
+<div class="container">
+    <div class="row">
+        <div class="span9">
+            <form method="post" action="page.php?page=lk-counter-no-auth" id="sendCounters">
+                <p>Здесь Вы можете просмотреть общую информацию по приборам учета.</p>
+                <p><b>Адрес:</b> ТЕСТОВЫЙ АДРЕС</p>
+                <div class="scrollable-table">
+                    <table class="table table-bordered table-striped pokazaniya">
+                        <thead>
+                        <tr>
+                            <td>Название услуги, ед. изм.</td>
+                            <td class="counter-mobile-hidden">Название тарифа</td>
+                            <td>Заводской номер</td>
+                            <td>Дата поверки</td>
+                            <td class="counter-mobile-hidden">Дата занесения</td>
+                            <td>Предыдущее показание</td>
+                            <td>Новое показание</td>
+                        </tr>
+                        </thead>
+                        <tr>   <td>Холодное водоснабжение, куб.м.</td>   <td class='counter-mobile-hidden'></td>   <td>130000000</td><td style="text-align:center; ">24.01.29</td>   <td class='counter-mobile-hidden'>30.11.26</td>   <td>401.422</td>   <td>
+   <input class="sch_input" maxlength="9" id="sch_1110061_num_1" name="sch_1110061_num_1" type="text" value="" class="inputtext" onkeyup="CheckFieldPokazanie('sch_1110061_num_1');">
+   <input type="hidden" name="val_1110061_num_1" value="1110061#30.11.26#1#0#0500">
+</td>
+</tr>
+                        <tr>   <td>ХВ для нужд ГВС, куб.м.</td>   <td class='counter-mobile-hidden'></td>   <td>138000000</td><td style="text-align:center; ">24.01.28</td>   <td class='counter-mobile-hidden'>30.11.26</td>   <td>482.917</td>   <td>
+   <input class="sch_input" maxlength="9" id="sch_1110062_num_2" name="sch_1110062_num_2" type="text" value="" class="inputtext" onkeyup="CheckFieldPokazanie('sch_1110062_num_2');">
+   <input type="hidden" name="val_1110062_num_2" value="1110062#30.11.26#1#0#0600">
+</td>
+</tr>
+                    </table>
+                </div>
+                <p><b>Номер телефона для связи:</b>
+                    <input class="sch_input phone_mask" value="" type="tel" name='mobile'></p>
+                <p><b>E-mail для связи:</b>
+                    <input class="sch_input email_mask" value="test@example.ru" type="email" name='email'></p>
+                <p><b>Код с картинки:</b>
+                    <input id="vpb_captcha_code" name="vpb_captcha_code" type="text" class="sch_input">
+                <div>
+                    <img src="lib/js/captcha/vasplusCaptcha.php?rand=88566288" id='captchaimg' class="img-cap-border">
+                </div>
+                <p><input type="submit" value="Внести показания" class="btn btn-primary btn-small" id="btn">
+                    <input type="hidden" name="LS" value="00000000">
+                    <input type="hidden" name="action" value="SaveStatements">
+                </p>
+            </form>
+        </div>
+    </div>
+</div>
+</body>
+</html>

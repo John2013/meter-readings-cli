@@ -1,0 +1,24 @@
+[project]
+name = "meter-readings"
+version = "0.1.0"
+description = "Локальный CLI для передачи показаний счётчиков"
+authors = [
+    { name = "Evgenii Timofeev", email = "pythonista@timofeeves.ru" }
+]
+requires-python = ">=3.15"
+dependencies = [
+    "httpx>=0.29.0",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py315"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[dependency-groups]
+dev = [
+    "ruff>=0.17.7",
+    "ty>=1.4.0",
+]
