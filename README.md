@@ -4,7 +4,7 @@
 
 ## Требования
 
-- `uv` (проект использует `pyproject.toml`, `uv.lock` и `.python-version` с Python 3.15);
+- `uv` — установите по [инструкции](https://docs.astral.sh/uv/getting-started/installation/) (проект использует `pyproject.toml`, `uv.lock` и `.python-version` с Python 3.15);
 - доступ в интернет;
 - системное хранилище сертификатов ОС используется для HTTPS-проверки сайтов: на Windows — хранилище сертификатов Windows, на Linux/macOS — стандартное хранилище OpenSSL (на Linux обычно `/etc/ssl/certs` из пакета `ca-certificates`).
 
