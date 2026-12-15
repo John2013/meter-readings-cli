@@ -31,6 +31,7 @@ from meter_readings.providers.gas import GAS_BASE_URL, GasProvider
 from meter_readings.providers.water import (
     WATER_BASE_URL,
     WaterProvider,
+    create_auto_captcha_prompt,
     create_captcha_prompt,
 )
 
@@ -59,6 +60,7 @@ class CliOptions:
     selected_services: set[Service] = field(default_factory=set)
     readings: dict[MeterKind, ReadingValue] = field(default_factory=dict)
     yes: bool = False
+    auto_captcha: bool = True
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -100,6 +102,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Не запрашивать подтверждение сводки перед отправкой.",
     )
+    parser.add_argument(
+        "--no-auto-captcha",
+        action="store_true",
+        help="Не распознавать капчу воды автоматически и всегда запрашивать код вручную.",
+    )
     return parser
 
 
@@ -129,12 +136,13 @@ def build_options(args: argparse.Namespace) -> CliOptions:
     cold_raw = _optional_arg(args, "cold_water")
     electricity_raw = _optional_arg(args, "electricity")
     yes = bool(getattr(args, "yes", False))
+    auto_captcha = not bool(getattr(args, "no_auto_captcha", False))
 
     has_any_reading = any(
         value is not None for value in (gas_raw, hot_raw, cold_raw, electricity_raw)
     )
     if not has_any_reading:
-        return CliOptions(mode=RunMode.INTERACTIVE, yes=yes)
+        return CliOptions(mode=RunMode.INTERACTIVE, yes=yes, auto_captcha=auto_captcha)
 
     readings: dict[MeterKind, ReadingValue] = {}
     selected: set[Service] = set()
@@ -167,6 +175,7 @@ def build_options(args: argparse.Namespace) -> CliOptions:
         selected_services=selected,
         readings=readings,
         yes=yes,
+        auto_captcha=auto_captcha,
     )
 
 
@@ -486,7 +495,7 @@ def create_provider_set(
     gas_client = AsyncHttpClient(GAS_BASE_URL)
     water_client = AsyncHttpClient(WATER_BASE_URL)
     electricity_client = AsyncHttpClient(ELECTRICITY_BASE_URL)
-    prompt = captcha_prompt or create_captcha_prompt()
+    prompt = captcha_prompt or create_auto_captcha_prompt()
     providers: dict[Service, Provider] = {
         Service.GAS: GasProvider(config.gas_account, gas_client),
         Service.WATER: WaterProvider(
@@ -512,7 +521,12 @@ async def _async_main(
     output: Output,
 ) -> int:
     ask = make_terminal_ask(input_func)
-    captcha_prompt = create_captcha_prompt(input_fn=input_func, output=output)
+    manual_captcha_prompt = create_captcha_prompt(input_fn=input_func, output=output)
+    captcha_prompt = (
+        create_auto_captcha_prompt(manual_prompt=manual_captcha_prompt, output=output)
+        if options.auto_captcha
+        else manual_captcha_prompt
+    )
     providers, clients = create_provider_set(config, captcha_prompt=captcha_prompt)
     try:
         return await run_cli(options, providers, ask=ask, output=output)

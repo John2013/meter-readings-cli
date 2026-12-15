@@ -10,7 +10,9 @@ import unittest
 from collections.abc import Mapping
 from decimal import Decimal
 from pathlib import Path
+from unittest import mock
 
+from meter_readings import cli as cli_module
 from meter_readings.cli import (
     build_options,
     create_provider_set,
@@ -491,6 +493,68 @@ class ProviderSetTests(unittest.IsolatedAsyncioTestCase):
         finally:
             for client in clients:
                 await client.aclose()
+
+
+class CaptchaWiringTests(unittest.IsolatedAsyncioTestCase):
+    async def _prompt_for(
+        self, argv: list[str]
+    ) -> tuple[object | None, int, list[object], object, object]:
+        options = build_options(parse_cli_args(argv))
+        captured: dict[str, object] = {}
+        manual_calls = 0
+        auto_calls: list[object] = []
+        manual_prompt = object()
+        auto_prompt = object()
+
+        def fake_create_manual(**_kwargs: object) -> object:
+            nonlocal manual_calls
+            manual_calls += 1
+            return manual_prompt
+
+        def fake_create_auto(**kwargs: object) -> object:
+            auto_calls.append(kwargs.get("manual_prompt"))
+            return auto_prompt
+
+        def fake_provider_set(config: object, *, captcha_prompt: object = None) -> object:
+            captured["prompt"] = captcha_prompt
+            return {}, []
+
+        async def fake_run(
+            options_arg: object, providers: object, *, ask: object, output: object
+        ) -> int:
+            return 0
+
+        with (
+            mock.patch.object(cli_module, "create_captcha_prompt", side_effect=fake_create_manual),
+            mock.patch.object(
+                cli_module, "create_auto_captcha_prompt", side_effect=fake_create_auto
+            ),
+            mock.patch.object(cli_module, "create_provider_set", side_effect=fake_provider_set),
+            mock.patch.object(cli_module, "run_cli", new=fake_run),
+        ):
+            await cli_module._async_main(
+                options,
+                CONFIG,
+                input_func=lambda _: "",
+                output=lambda _: None,
+            )
+        return captured["prompt"], manual_calls, auto_calls, manual_prompt, auto_prompt
+
+    async def test_default_uses_auto_prompt(self) -> None:
+        prompt, manual_calls, auto_calls, manual_prompt, auto_prompt = await self._prompt_for([])
+
+        self.assertEqual(manual_calls, 1)
+        self.assertEqual(auto_calls, [manual_prompt])
+        self.assertIs(prompt, auto_prompt)
+
+    async def test_no_auto_captcha_uses_manual_prompt_only(self) -> None:
+        prompt, manual_calls, auto_calls, manual_prompt, _auto_prompt = await self._prompt_for(
+            ["--no-auto-captcha"]
+        )
+
+        self.assertEqual(manual_calls, 1)
+        self.assertEqual(auto_calls, [])
+        self.assertIs(prompt, manual_prompt)
 
 
 class MainEntryTests(unittest.TestCase):

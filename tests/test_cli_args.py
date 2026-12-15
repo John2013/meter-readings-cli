@@ -42,6 +42,14 @@ class CliArgumentsTests(unittest.TestCase):
         for flag in flags:
             self.assertIn(flag, help_text)
         self.assertIn("--yes", help_text)
+        self.assertIn("--no-auto-captcha", help_text)
+
+    def test_no_auto_captcha_flag(self) -> None:
+        default = parse_cli_args([])
+        self.assertFalse(default.no_auto_captcha)
+
+        disabled = parse_cli_args(["--no-auto-captcha"])
+        self.assertTrue(disabled.no_auto_captcha)
 
     def test_missing_value_exits_with_code_2(self) -> None:
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as ctx:

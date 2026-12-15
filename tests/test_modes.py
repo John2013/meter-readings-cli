@@ -25,6 +25,7 @@ class CliModesTests(unittest.TestCase):
         self.assertEqual(options.selected_services, set())
         self.assertEqual(options.readings, {})
         self.assertFalse(options.yes)
+        self.assertTrue(options.auto_captcha)
 
     def test_single_gas_argument_selects_only_gas(self) -> None:
         options = options_for(["-g", "29"])
@@ -65,6 +66,13 @@ class CliModesTests(unittest.TestCase):
     def test_yes_flag_is_preserved(self) -> None:
         options = options_for(["-g", "29", "--yes"])
         self.assertTrue(options.yes)
+
+    def test_no_auto_captcha_flag_is_preserved(self) -> None:
+        interactive = options_for(["--no-auto-captcha"])
+        self.assertFalse(interactive.auto_captcha)
+
+        args_mode = options_for(["-g", "29", "--no-auto-captcha"])
+        self.assertFalse(args_mode.auto_captcha)
 
 
 if __name__ == "__main__":

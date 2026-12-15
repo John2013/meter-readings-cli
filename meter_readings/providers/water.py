@@ -15,6 +15,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urljoin
 
+from meter_readings.captcha import recognize_captcha
 from meter_readings.http import AsyncHttpClient, HttpError
 from meter_readings.models import (
     NUMBER_RE,
@@ -352,6 +353,30 @@ def create_captcha_prompt(
         if not opened:
             output(f"Не удалось открыть изображение капчи. Файл: {image_path}")
         return (await asyncio.to_thread(input_fn, "Код с картинки: ")).strip()
+
+    return prompt
+
+
+def create_auto_captcha_prompt(
+    *,
+    manual_prompt: CaptchaPrompt | None = None,
+    recognizer: Callable[[str], str | None] | None = None,
+    output: Callable[[str], None] = print,
+) -> CaptchaPrompt:
+    manual = manual_prompt or create_captcha_prompt(output=output)
+    recognize = recognizer or recognize_captcha
+
+    async def prompt(image_path: str, error: str | None = None) -> str:
+        try:
+            code = await asyncio.to_thread(recognize, image_path)
+        except Exception:
+            code = None
+        if code:
+            if error:
+                output(error)
+            output(f"Капча распознана автоматически: {code}")
+            return code
+        return await manual(image_path, error)
 
     return prompt
 

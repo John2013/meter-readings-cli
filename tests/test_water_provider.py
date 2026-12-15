@@ -19,18 +19,21 @@ from meter_readings.models import (
     ProviderError,
     ReadingValue,
     Service,
+    SubmitResult,
     SubmitStatus,
 )
-from meter_readings.providers.base import Provider
+from meter_readings.providers.base import CaptchaPrompt, Provider
 from meter_readings.providers.water import (
     WATER_BASE_URL,
     WaterProvider,
     classify_water_response,
+    create_auto_captcha_prompt,
     create_captcha_prompt,
     parse_water_form,
 )
 
 FIXTURE_HTML = (Path(__file__).parent / "fixtures" / "water_form.html").read_text(encoding="utf-8")
+CAPTCHA_FIXTURE = Path(__file__).parent / "fixtures" / "captcha" / "01.jpg"
 ACCOUNT = "00000000"
 FLAT = "1"
 CAPTCHA_BYTES = b"\xff\xd8fakejpg"
@@ -50,6 +53,7 @@ class FakeWaterServer:
         html: str | None = None,
         error_on_save: bool = False,
         error_on_first_request: bool = False,
+        captcha_bytes: bytes = CAPTCHA_BYTES,
     ) -> None:
         self.requests: list[httpx.Request] = []
         self.save_responses = save_responses or ["Показания успешно переданы!"]
@@ -59,6 +63,7 @@ class FakeWaterServer:
         self.html = html if html is not None else FIXTURE_HTML
         self.error_on_save = error_on_save
         self.error_on_first_request = error_on_first_request
+        self.captcha_bytes = captcha_bytes
         self.save_attempts = 0
         self.captcha_requests = 0
 
@@ -87,7 +92,7 @@ class FakeWaterServer:
                 return httpx.Response(200, text=self.save_responses[index])
         if request.method == "GET" and request.url.path == "/lib/js/captcha/vasplusCaptcha.php":
             self.captcha_requests += 1
-            return httpx.Response(200, content=CAPTCHA_BYTES)
+            return httpx.Response(200, content=self.captcha_bytes)
         return httpx.Response(404, text="not found")
 
 
@@ -487,6 +492,169 @@ class CaptchaPromptTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(code, "1234")
         self.assertGreater(ticks, 0)
+
+
+class AutoCaptchaPromptTests(unittest.IsolatedAsyncioTestCase):
+    async def test_returns_recognized_code_without_manual_input(self) -> None:
+        seen: list[str] = []
+        manual_calls: list[tuple[str, str | None]] = []
+        output: list[str] = []
+
+        def recognizer(path: str) -> str | None:
+            seen.append(path)
+            return "2866"
+
+        async def manual(path: str, error: str | None = None) -> str:
+            manual_calls.append((path, error))
+            return "0000"
+
+        prompt = create_auto_captcha_prompt(
+            manual_prompt=manual,
+            recognizer=recognizer,
+            output=output.append,
+        )
+        code = await prompt("captcha.jpg", "Неверный код")
+
+        self.assertEqual(code, "2866")
+        self.assertEqual(seen, ["captcha.jpg"])
+        self.assertEqual(manual_calls, [])
+        self.assertTrue(any("Неверный код" in line for line in output))
+        self.assertTrue(any("2866" in line for line in output))
+
+    async def test_falls_back_when_not_recognized(self) -> None:
+        manual_calls: list[tuple[str, str | None]] = []
+
+        async def manual(path: str, error: str | None = None) -> str:
+            manual_calls.append((path, error))
+            return "1234"
+
+        prompt = create_auto_captcha_prompt(
+            manual_prompt=manual,
+            recognizer=lambda path: None,
+            output=lambda text: None,
+        )
+        code = await prompt("captcha.jpg", "Ошибка капчи")
+
+        self.assertEqual(code, "1234")
+        self.assertEqual(manual_calls, [("captcha.jpg", "Ошибка капчи")])
+
+    async def test_falls_back_on_recognizer_error(self) -> None:
+        manual_calls: list[tuple[str, str | None]] = []
+
+        def broken(path: str) -> str | None:
+            raise RuntimeError("boom")
+
+        async def manual(path: str, error: str | None = None) -> str:
+            manual_calls.append((path, error))
+            return "5678"
+
+        prompt = create_auto_captcha_prompt(
+            manual_prompt=manual,
+            recognizer=broken,
+            output=lambda text: None,
+        )
+        code = await prompt("captcha.jpg", None)
+
+        self.assertEqual(code, "5678")
+        self.assertEqual(manual_calls, [("captcha.jpg", None)])
+
+
+class AutoCaptchaFlowTests(unittest.IsolatedAsyncioTestCase):
+    async def _submit(self, server: FakeWaterServer, prompt: CaptchaPrompt) -> SubmitResult:
+        client = AsyncHttpClient(
+            WATER_BASE_URL,
+            transport=httpx.MockTransport(server.handler),
+        )
+        provider = WaterProvider(ACCOUNT, FLAT, client, captcha_prompt=prompt)
+        readings = {
+            MeterKind.HOT_WATER: ReadingValue(MeterKind.HOT_WATER, Decimal("484"), "484"),
+            MeterKind.COLD_WATER: ReadingValue(MeterKind.COLD_WATER, Decimal("398"), "398"),
+        }
+        try:
+            return await provider.submit(readings)
+        finally:
+            await client.aclose()
+
+    async def test_auto_recognized_code_is_submitted_without_manual_input(self) -> None:
+        server = FakeWaterServer(captcha_bytes=CAPTCHA_FIXTURE.read_bytes())
+        manual_calls: list[tuple[str, str | None]] = []
+        output: list[str] = []
+
+        async def manual(path: str, error: str | None = None) -> str:
+            manual_calls.append((path, error))
+            return "0000"
+
+        prompt = create_auto_captcha_prompt(manual_prompt=manual, output=output.append)
+        result = await self._submit(server, prompt)
+
+        self.assertEqual(result.status, SubmitStatus.SUCCESS)
+        self.assertEqual(manual_calls, [])
+        save_requests = [
+            request
+            for request in server.requests
+            if request.method == "POST"
+            and request.url.path == "/page.php"
+            and form_data(request).get("action") == "SaveStatements"
+        ]
+        self.assertEqual(len(save_requests), 1)
+        self.assertEqual(form_data(save_requests[0])["vpb_captcha_code"], "2866")
+        self.assertTrue(any("2866" in line for line in output))
+
+    async def test_falls_back_to_manual_prompt_when_not_recognized(self) -> None:
+        server = FakeWaterServer()
+        manual = RecordingPrompt(["8888"])
+        output: list[str] = []
+
+        prompt = create_auto_captcha_prompt(manual_prompt=manual, output=output.append)
+        result = await self._submit(server, prompt)
+
+        self.assertEqual(result.status, SubmitStatus.SUCCESS)
+        self.assertEqual(len(manual.calls), 1)
+        self.assertIsNone(manual.calls[0][1])
+        save_requests = [
+            request
+            for request in server.requests
+            if request.method == "POST"
+            and request.url.path == "/page.php"
+            and form_data(request).get("action") == "SaveStatements"
+        ]
+        self.assertEqual(len(save_requests), 1)
+        self.assertEqual(form_data(save_requests[0])["vpb_captcha_code"], "8888")
+        self.assertFalse(any("распознана автоматически" in line for line in output))
+
+    async def test_wrong_auto_captcha_retries_without_losing_readings(self) -> None:
+        server = FakeWaterServer(
+            captcha_bytes=CAPTCHA_FIXTURE.read_bytes(),
+            save_responses=["Неверный код капчи", "Показания успешно переданы!"],
+        )
+        manual_calls: list[tuple[str, str | None]] = []
+        output: list[str] = []
+
+        async def manual(path: str, error: str | None = None) -> str:
+            manual_calls.append((path, error))
+            return "0000"
+
+        prompt = create_auto_captcha_prompt(manual_prompt=manual, output=output.append)
+        result = await self._submit(server, prompt)
+
+        self.assertEqual(result.status, SubmitStatus.SUCCESS)
+        self.assertEqual(manual_calls, [])
+        self.assertEqual(server.captcha_requests, 2)
+        self.assertEqual(server.save_attempts, 2)
+        save_requests = [
+            request
+            for request in server.requests
+            if request.method == "POST"
+            and request.url.path == "/page.php"
+            and form_data(request).get("action") == "SaveStatements"
+        ]
+        self.assertEqual(len(save_requests), 2)
+        for request in save_requests:
+            data = form_data(request)
+            self.assertEqual(data["sch_1110062_num_2"], "484")
+            self.assertEqual(data["sch_1110061_num_1"], "398")
+            self.assertEqual(data["vpb_captcha_code"], "2866")
+        self.assertTrue(any("Неверный код" in line for line in output))
 
 
 if __name__ == "__main__":
