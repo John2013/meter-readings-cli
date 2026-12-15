@@ -19,6 +19,7 @@ from meter_readings.models import (
 )
 from meter_readings.providers.base import Provider
 from meter_readings.providers.gas import GasProvider
+from tests.config_fixture import CONFIG
 
 
 def gas_client(handler) -> AsyncHttpClient:
@@ -34,7 +35,7 @@ class GasProviderTests(unittest.IsolatedAsyncioTestCase):
             return httpx.Response(200, content=json.dumps([1, "26"]).encode())
 
         client = gas_client(handler)
-        provider = GasProvider("00000001", client)
+        provider = GasProvider(CONFIG.gas_account, client)
         try:
             result = await provider.fetch_last()
         finally:
@@ -48,7 +49,7 @@ class GasProviderTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(requests[0].headers["x-requested-with"], "XMLHttpRequest")
         self.assertIn("voloblgaz.ru", requests[0].headers["referer"])
         form = parse_qs(requests[0].content.decode())
-        self.assertEqual(form, {"data": ["00000001"], "step": ["1"]})
+        self.assertEqual(form, {"data": [CONFIG.gas_account], "step": ["1"]})
 
     async def test_fetch_last_errors(self) -> None:
         cases: list[object] = [
@@ -63,7 +64,7 @@ class GasProviderTests(unittest.IsolatedAsyncioTestCase):
         for response in cases:
             with self.subTest(response=response):
                 client = gas_client(lambda request, response=response: response)
-                provider = GasProvider("00000001", client)
+                provider = GasProvider(CONFIG.gas_account, client)
                 try:
                     with self.assertRaises(ProviderError):
                         await provider.fetch_last()
@@ -75,7 +76,7 @@ class GasProviderTests(unittest.IsolatedAsyncioTestCase):
             raise httpx.ConnectError("boom", request=request)
 
         client = gas_client(handler)
-        provider = GasProvider("00000001", client)
+        provider = GasProvider(CONFIG.gas_account, client)
         try:
             with self.assertRaises(ProviderError):
                 await provider.fetch_last()
@@ -93,7 +94,7 @@ class GasProviderTests(unittest.IsolatedAsyncioTestCase):
             )
 
         client = gas_client(handler)
-        provider = GasProvider("00000001", client)
+        provider = GasProvider(CONFIG.gas_account, client)
         try:
             result = await provider.submit(
                 {MeterKind.GAS: ReadingValue(kind=MeterKind.GAS, value=Decimal("29"), text="29")}
@@ -107,7 +108,7 @@ class GasProviderTests(unittest.IsolatedAsyncioTestCase):
         form = parse_qs(requests[0].content.decode())
         self.assertEqual(
             form,
-            {"data1": ["00000001"], "data2": ["29"], "step": ["2"]},
+            {"data1": [CONFIG.gas_account], "data2": ["29"], "step": ["2"]},
         )
 
     async def test_submit_success_strips_html_message(self) -> None:
@@ -120,7 +121,7 @@ class GasProviderTests(unittest.IsolatedAsyncioTestCase):
             return httpx.Response(200, content=json.dumps([1, html_message]).encode())
 
         client = gas_client(handler)
-        provider = GasProvider("00000001", client)
+        provider = GasProvider(CONFIG.gas_account, client)
         try:
             result = await provider.submit(
                 {MeterKind.GAS: ReadingValue(kind=MeterKind.GAS, value=Decimal("29"), text="29")}
@@ -136,7 +137,7 @@ class GasProviderTests(unittest.IsolatedAsyncioTestCase):
             return httpx.Response(200, content=json.dumps([0, "Неверный ввод"]).encode())
 
         client = gas_client(handler)
-        provider = GasProvider("00000001", client)
+        provider = GasProvider(CONFIG.gas_account, client)
         try:
             result = await provider.submit(
                 {MeterKind.GAS: ReadingValue(kind=MeterKind.GAS, value=Decimal("29"), text="29")}
@@ -152,7 +153,7 @@ class GasProviderTests(unittest.IsolatedAsyncioTestCase):
             raise httpx.ReadTimeout("slow", request=request)
 
         client = gas_client(handler)
-        provider = GasProvider("00000001", client)
+        provider = GasProvider(CONFIG.gas_account, client)
         try:
             result = await provider.submit(
                 {MeterKind.GAS: ReadingValue(kind=MeterKind.GAS, value=Decimal("29"), text="29")}
@@ -171,7 +172,7 @@ class GasProviderTests(unittest.IsolatedAsyncioTestCase):
             return httpx.Response(200, content=b"[1]")
 
         client = gas_client(handler)
-        provider = GasProvider("00000001", client)
+        provider = GasProvider(CONFIG.gas_account, client)
         try:
             result = await provider.submit({})
         finally:

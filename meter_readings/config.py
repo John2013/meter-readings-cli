@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 DEFAULT_CONFIG_PATH = Path("config.toml")
-REQUIRED_KEYS = ("gas_account", "electricity_account", "water_account", "water_flat")
+REQUIRED_KEYS = ("gas_account", "electricity_account", "water_account", "flat")
 
 
 class ConfigError(Exception):
@@ -19,7 +19,7 @@ class Config:
     gas_account: str
     electricity_account: str
     water_account: str
-    water_flat: str
+    flat: str
 
 
 def load_config(path: Path | str = DEFAULT_CONFIG_PATH) -> Config:
@@ -59,5 +59,5 @@ def load_config(path: Path | str = DEFAULT_CONFIG_PATH) -> Config:
         gas_account=values["gas_account"],
         electricity_account=values["electricity_account"],
         water_account=values["water_account"],
-        water_flat=values["water_flat"],
+        flat=values["flat"],
     )

@@ -26,7 +26,7 @@ from meter_readings.models import (
     service_label,
 )
 from meter_readings.providers.base import CaptchaPrompt, Provider
-from meter_readings.providers.electricity import ElectricityProvider
+from meter_readings.providers.electricity import ELECTRICITY_BASE_URL, ElectricityProvider
 from meter_readings.providers.gas import GAS_BASE_URL, GasProvider
 from meter_readings.providers.water import (
     WATER_BASE_URL,
@@ -41,7 +41,6 @@ SERVICE_ORDER = (Service.GAS, Service.WATER, Service.ELECTRICITY)
 STATUS_LABELS = {
     SubmitStatus.SUCCESS: "успешно",
     SubmitStatus.ERROR: "ошибка",
-    SubmitStatus.UNAVAILABLE: "недоступно",
 }
 
 
@@ -65,7 +64,10 @@ class CliOptions:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="meter-readings",
-        description="Передача показаний газа, горячей и холодной воды через локальный CLI.",
+        description=(
+            "Передача показаний газа, горячей и холодной воды, а также электроэнергии "
+            "через локальный CLI."
+        ),
     )
     parser.add_argument(
         "-g",
@@ -91,7 +93,7 @@ def build_parser() -> argparse.ArgumentParser:
         "-e",
         "--electricity",
         metavar="ПОКАЗАНИЕ",
-        help="Показание электроэнергии (передача временно недоступна).",
+        help="Показание электроэнергии (целое число до 10 цифр).",
     )
     parser.add_argument(
         "--yes",
@@ -278,7 +280,15 @@ async def resolve_interactive(
         readings.update(water)
         selected.add(Service.WATER)
 
-    output("Электричество: передача показаний временно недоступна — пропущено.")
+    electricity = await prompt_reading(
+        MeterKind.ELECTRICITY,
+        previous.get(MeterKind.ELECTRICITY),
+        ask=ask,
+        output=output,
+    )
+    if electricity is not None:
+        readings[MeterKind.ELECTRICITY] = electricity
+        selected.add(Service.ELECTRICITY)
     return selected, readings
 
 
@@ -290,7 +300,12 @@ def adjust_decreased_readings(
     output: Output,
 ) -> tuple[set[Service], dict[MeterKind, ReadingValue]]:
     adjusted = dict(readings)
-    for kind in (MeterKind.GAS, MeterKind.HOT_WATER, MeterKind.COLD_WATER):
+    for kind in (
+        MeterKind.GAS,
+        MeterKind.HOT_WATER,
+        MeterKind.COLD_WATER,
+        MeterKind.ELECTRICITY,
+    ):
         current = adjusted.get(kind)
         if current is None:
             continue
@@ -387,7 +402,12 @@ def print_summary(
                     f"  Холодная вода: {cold.text}{_previous_hint(MeterKind.COLD_WATER, previous)}"
                 )
         elif service is Service.ELECTRICITY:
-            output("  Электричество: передача временно недоступна")
+            electricity = readings.get(MeterKind.ELECTRICITY)
+            if electricity is not None:
+                output(
+                    f"  Электричество: {electricity.text}"
+                    f"{_previous_hint(MeterKind.ELECTRICITY, previous)}"
+                )
 
 
 def format_result(result: SubmitResult) -> str:
@@ -409,7 +429,11 @@ async def run_cli(
     selected = set(options.selected_services)
     readings = dict(options.readings)
 
-    fetch_services = set(selected) if options.mode is RunMode.ARGS else {Service.GAS, Service.WATER}
+    fetch_services = (
+        set(selected)
+        if options.mode is RunMode.ARGS
+        else {Service.GAS, Service.WATER, Service.ELECTRICITY}
+    )
 
     previous = await fetch_previous(providers, fetch_services, output=output)
 
@@ -461,18 +485,23 @@ def create_provider_set(
 ) -> tuple[dict[Service, Provider], list[AsyncHttpClient]]:
     gas_client = AsyncHttpClient(GAS_BASE_URL)
     water_client = AsyncHttpClient(WATER_BASE_URL)
+    electricity_client = AsyncHttpClient(ELECTRICITY_BASE_URL)
     prompt = captcha_prompt or create_captcha_prompt()
     providers: dict[Service, Provider] = {
         Service.GAS: GasProvider(config.gas_account, gas_client),
         Service.WATER: WaterProvider(
             config.water_account,
-            config.water_flat,
+            config.flat,
             water_client,
             captcha_prompt=prompt,
         ),
-        Service.ELECTRICITY: ElectricityProvider(config.electricity_account),
+        Service.ELECTRICITY: ElectricityProvider(
+            config.electricity_account,
+            config.flat,
+            electricity_client,
+        ),
     }
-    return providers, [gas_client, water_client]
+    return providers, [gas_client, water_client, electricity_client]
 
 
 async def _async_main(

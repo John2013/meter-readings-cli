@@ -47,8 +47,26 @@ class ReadingValidationTests(unittest.TestCase):
         self.assertLess(current.value, previous.value)
 
     def test_electricity_parsing(self) -> None:
-        reading = parse_reading(MeterKind.ELECTRICITY, "14050")
-        self.assertEqual(reading.text, "14050")
+        self.assertEqual(parse_reading(MeterKind.ELECTRICITY, "14050").text, "14050")
+        self.assertEqual(parse_reading(MeterKind.ELECTRICITY, " 0014050 ").text, "14050")
+        self.assertEqual(parse_reading(MeterKind.ELECTRICITY, "0").value, Decimal("0"))
+        self.assertEqual(
+            parse_reading(MeterKind.ELECTRICITY, "1234567890").value,
+            Decimal("1234567890"),
+        )
+
+    def test_invalid_electricity_readings(self) -> None:
+        for raw in (
+            "",
+            "abc",
+            "-1",
+            "1.5",
+            "1,5",
+            "2 9",
+            "12345678901",
+        ):
+            with self.subTest(raw=raw), self.assertRaises(InvalidReadingError):
+                parse_reading(MeterKind.ELECTRICITY, raw)
 
     def test_water_parser_rejects_non_water_kind(self) -> None:
         with self.assertRaises(ValueError):

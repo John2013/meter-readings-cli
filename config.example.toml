@@ -2,4 +2,4 @@
 gas_account = "00000000"
 electricity_account = "0000000000"
 water_account = "00000000"
-water_flat = "1"
+flat = "1"

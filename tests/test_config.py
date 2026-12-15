@@ -7,13 +7,14 @@ import unittest
 from pathlib import Path
 
 from meter_readings.config import Config, ConfigError, load_config
+from tests.config_fixture import CONFIG
 
-VALID_CONFIG = """\
-gas_account = "00000001"
-electricity_account = "0000000002"
-water_account = "00000003"
-water_flat = "1"
-"""
+VALID_CONFIG = (
+    f'gas_account = "{CONFIG.gas_account}"\n'
+    f'electricity_account = "{CONFIG.electricity_account}"\n'
+    f'water_account = "{CONFIG.water_account}"\n'
+    f'flat = "{CONFIG.flat}"\n'
+)
 
 
 class LoadConfigTests(unittest.TestCase):
@@ -27,17 +28,17 @@ class LoadConfigTests(unittest.TestCase):
         self.assertEqual(
             config,
             Config(
-                gas_account="00000001",
-                electricity_account="0000000002",
-                water_account="00000003",
-                water_flat="1",
+                gas_account=CONFIG.gas_account,
+                electricity_account=CONFIG.electricity_account,
+                water_account=CONFIG.water_account,
+                flat=CONFIG.flat,
             ),
         )
 
     def test_missing_key_raises_error(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "config.toml"
-            path.write_text('gas_account = "00000001"\n', encoding="utf-8")
+            path.write_text(f'gas_account = "{CONFIG.gas_account}"\n', encoding="utf-8")
 
             with self.assertRaises(ConfigError) as ctx:
                 load_config(path)
@@ -45,7 +46,7 @@ class LoadConfigTests(unittest.TestCase):
         message = str(ctx.exception)
         self.assertIn("electricity_account", message)
         self.assertIn("water_account", message)
-        self.assertIn("water_flat", message)
+        self.assertIn("flat", message)
 
     def test_missing_file_raises_error(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -65,7 +66,7 @@ class LoadConfigTests(unittest.TestCase):
     def test_empty_value_raises_error(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "config.toml"
-            content = VALID_CONFIG.replace('water_flat = "1"', 'water_flat = "  "')
+            content = VALID_CONFIG.replace(f'flat = "{CONFIG.flat}"', 'flat = "  "')
             path.write_text(content, encoding="utf-8")
 
             with self.assertRaises(ConfigError):

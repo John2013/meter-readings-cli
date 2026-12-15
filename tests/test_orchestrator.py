@@ -13,6 +13,7 @@ from pathlib import Path
 
 from meter_readings.cli import (
     build_options,
+    create_provider_set,
     fetch_previous,
     main,
     parse_cli_args,
@@ -27,6 +28,10 @@ from meter_readings.models import (
     SubmitResult,
     SubmitStatus,
 )
+from meter_readings.providers.electricity import ElectricityProvider
+from meter_readings.providers.gas import GasProvider
+from meter_readings.providers.water import WaterProvider
+from tests.config_fixture import CONFIG
 
 
 class FakeAsk:
@@ -250,17 +255,27 @@ class OrchestratorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(gas.submit_calls), 1)
         self.assertEqual(len(water.submit_calls), 1)
 
-    async def test_electricity_only_reports_unavailable(self) -> None:
+    async def test_args_mode_adjusts_decreased_electricity(self) -> None:
         electricity = FakeProvider(
             Service.ELECTRICITY,
-            results=[
-                SubmitResult(
-                    Service.ELECTRICITY,
-                    SubmitStatus.UNAVAILABLE,
-                    "временно недоступно",
-                )
-            ],
+            last={MeterKind.ELECTRICITY: previous(MeterKind.ELECTRICITY, "13938")},
         )
+        ask = FakeAsk([])
+        output: list[str] = []
+
+        code = await run_cli(
+            options_for(["-e", "13900", "--yes"]),
+            {Service.ELECTRICITY: electricity},
+            ask=ask,
+            output=output.append,
+        )
+
+        self.assertEqual(code, 0)
+        self.assertEqual(electricity.submit_calls[0][MeterKind.ELECTRICITY].text, "13938")
+        self.assertTrue(any("меньше предыдущего" in line for line in output))
+
+    async def test_electricity_only_submits_electricity(self) -> None:
+        electricity = FakeProvider(Service.ELECTRICITY)
         ask = FakeAsk([])
         output: list[str] = []
 
@@ -274,7 +289,8 @@ class OrchestratorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(code, 0)
         self.assertEqual(electricity.fetch_calls, 1)
         self.assertEqual(len(electricity.submit_calls), 1)
-        self.assertTrue(any("недоступно" in line for line in output))
+        self.assertEqual(electricity.submit_calls[0][MeterKind.ELECTRICITY].text, "14050")
+        self.assertTrue(any("Электричество: успешно" in line for line in output))
 
     async def test_gas_submit_is_not_blocked_by_water_captcha_wait(self) -> None:
         water_started = asyncio.Event()
@@ -334,8 +350,11 @@ class OrchestratorTests(unittest.IsolatedAsyncioTestCase):
                 MeterKind.COLD_WATER: previous(MeterKind.COLD_WATER, "401.422"),
             },
         )
-        electricity = FakeProvider(Service.ELECTRICITY)
-        ask = FakeAsk(["29", "484", "398", "y"])
+        electricity = FakeProvider(
+            Service.ELECTRICITY,
+            last={MeterKind.ELECTRICITY: previous(MeterKind.ELECTRICITY, "13938")},
+        )
+        ask = FakeAsk(["29", "484", "398", "14050", "y"])
         output: list[str] = []
 
         code = await run_cli(
@@ -356,9 +375,11 @@ class OrchestratorTests(unittest.IsolatedAsyncioTestCase):
             water.submit_calls[0][MeterKind.COLD_WATER].text,
             "402",
         )
-        self.assertEqual(electricity.submit_calls, [])
+        self.assertEqual(len(electricity.submit_calls), 1)
+        self.assertEqual(electricity.submit_calls[0][MeterKind.ELECTRICITY].text, "14050")
+        self.assertIn("предыдущее: 13938", ask.prompts[3])
         self.assertTrue(any("Сводка показаний" in line for line in output))
-        self.assertTrue(any("Электричество" in line for line in output))
+        self.assertTrue(any("Электричество: 14050 (предыдущее: 13938)" in line for line in output))
 
     async def test_fetch_error_does_not_block_interactive_flow(self) -> None:
         class FailingGasProvider:
@@ -378,7 +399,7 @@ class OrchestratorTests(unittest.IsolatedAsyncioTestCase):
                 MeterKind.COLD_WATER: previous(MeterKind.COLD_WATER, "390"),
             },
         )
-        ask = FakeAsk(["29", "484", "398", "y"])
+        ask = FakeAsk(["29", "484", "398", "", "y"])
         output: list[str] = []
 
         code = await run_cli(
@@ -392,15 +413,61 @@ class OrchestratorTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any("Не удалось получить предыдущие показания" in line for line in output))
         self.assertTrue(any("Газ: успешно" in line for line in output))
 
-    async def test_interactive_all_skipped(self) -> None:
+    async def test_electricity_fetch_error_does_not_block_interactive_flow(self) -> None:
+        class FailingElectricityProvider:
+            service = Service.ELECTRICITY
+
+            def __init__(self) -> None:
+                self.submit_calls: list[dict[MeterKind, ReadingValue]] = []
+
+            async def fetch_last(self) -> dict[MeterKind, PreviousReading]:
+                raise ProviderError("нет связи")
+
+            async def submit(self, readings: Mapping[MeterKind, ReadingValue]) -> SubmitResult:
+                self.submit_calls.append(dict(readings))
+                return SubmitResult(Service.ELECTRICITY, SubmitStatus.SUCCESS, "электро ок")
+
         gas = FakeProvider(Service.GAS)
         water = FakeProvider(Service.WATER)
-        ask = FakeAsk(["", "", ""])
+        electricity = FailingElectricityProvider()
+        ask = FakeAsk(["", "", "", "14050", "y"])
         output: list[str] = []
 
         code = await run_cli(
             options_for([]),
-            {Service.GAS: gas, Service.WATER: water},
+            {
+                Service.GAS: gas,
+                Service.WATER: water,
+                Service.ELECTRICITY: electricity,
+            },
+            ask=ask,
+            output=output.append,
+        )
+
+        self.assertEqual(code, 0)
+        self.assertTrue(
+            any(
+                "Не удалось получить предыдущие показания" in line and "электричество" in line
+                for line in output
+            )
+        )
+        self.assertEqual(len(electricity.submit_calls), 1)
+        self.assertTrue(any("Электричество: успешно" in line for line in output))
+
+    async def test_interactive_all_skipped(self) -> None:
+        gas = FakeProvider(Service.GAS)
+        water = FakeProvider(Service.WATER)
+        electricity = FakeProvider(Service.ELECTRICITY)
+        ask = FakeAsk(["", "", "", ""])
+        output: list[str] = []
+
+        code = await run_cli(
+            options_for([]),
+            {
+                Service.GAS: gas,
+                Service.WATER: water,
+                Service.ELECTRICITY: electricity,
+            },
             ask=ask,
             output=output.append,
         )
@@ -408,7 +475,22 @@ class OrchestratorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(code, 0)
         self.assertEqual(gas.submit_calls, [])
         self.assertEqual(water.submit_calls, [])
+        self.assertEqual(electricity.submit_calls, [])
         self.assertTrue(any("Показания не введены" in line for line in output))
+
+
+class ProviderSetTests(unittest.IsolatedAsyncioTestCase):
+    async def test_create_provider_set_includes_electricity_and_three_clients(self) -> None:
+        providers, clients = create_provider_set(CONFIG)
+        try:
+            self.assertEqual(set(providers), {Service.GAS, Service.WATER, Service.ELECTRICITY})
+            self.assertIsInstance(providers[Service.GAS], GasProvider)
+            self.assertIsInstance(providers[Service.WATER], WaterProvider)
+            self.assertIsInstance(providers[Service.ELECTRICITY], ElectricityProvider)
+            self.assertEqual(len(clients), 3)
+        finally:
+            for client in clients:
+                await client.aclose()
 
 
 class MainEntryTests(unittest.TestCase):

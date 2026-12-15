@@ -9,6 +9,7 @@ from enum import StrEnum
 
 GAS_RE = re.compile(r"\d+")
 NUMBER_RE = re.compile(r"\d+(?:[.,]\d+)?")
+ELECTRICITY_MAX_DIGITS = 10
 
 
 class Service(StrEnum):
@@ -27,7 +28,6 @@ class MeterKind(StrEnum):
 class SubmitStatus(StrEnum):
     SUCCESS = "success"
     ERROR = "error"
-    UNAVAILABLE = "unavailable"
 
 
 SERVICE_LABELS = {
@@ -89,7 +89,19 @@ def parse_reading(kind: MeterKind, raw: str) -> ReadingValue:
         number = int(text)
         return ReadingValue(kind=kind, value=Decimal(number), text=str(number))
 
-    label = "Показание электроэнергии" if kind is MeterKind.ELECTRICITY else "Показание воды"
+    if kind is MeterKind.ELECTRICITY:
+        if not GAS_RE.fullmatch(text):
+            raise InvalidReadingError(
+                "Показание электроэнергии должно быть целым неотрицательным числом."
+            )
+        if len(text) > ELECTRICITY_MAX_DIGITS:
+            raise InvalidReadingError(
+                f"Показание электроэнергии должно быть не длиннее {ELECTRICITY_MAX_DIGITS} цифр."
+            )
+        number = int(text)
+        return ReadingValue(kind=kind, value=Decimal(number), text=str(number))
+
+    label = "Показание воды"
 
     normalized = text.replace(",", ".")
     if not NUMBER_RE.fullmatch(normalized):
