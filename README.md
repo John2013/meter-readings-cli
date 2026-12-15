@@ -6,7 +6,79 @@
 
 - `uv` (проект использует `pyproject.toml`, `uv.lock` и `.python-version` с Python 3.15);
 - доступ в интернет;
-- системное хранилище сертификатов Windows используется для HTTPS-проверки сайтов.
+- системное хранилище сертификатов ОС используется для HTTPS-проверки сайтов: на Windows — хранилище сертификатов Windows, на Linux/macOS — стандартное хранилище OpenSSL (на Linux обычно `/etc/ssl/certs` из пакета `ca-certificates`).
+
+Сайт газа `www.voloblgaz.ru` использует сертификат, выпущенный `Russian Trusted Root CA`. По умолчанию этого корневого сертификата нет в доверенных ни в Windows, ни в Linux, поэтому без его установки запрос завершится ошибкой `CERTIFICATE_VERIFY_FAILED` (ошибка проверки самоподписанного сертификата в цепочке). Приложение использует системное хранилище сертификатов ОС, поэтому сертификат нужно один раз добавить в доверенные.
+
+### Как найти и установить сертификат Russian Trusted Root CA
+
+Официальные сертификаты Минцифры РФ доступны по ссылкам:
+
+- корневой: <https://gu-st.ru/content/lending/russian_trusted_root_ca_pem.crt>;
+- промежуточный: <https://gu-st.ru/content/lending/russian_trusted_sub_ca_pem.crt> (для проверки обычно достаточно корневого — промежуточный сервер присылает сам).
+
+Скачайте корневой сертификат:
+
+```bash
+curl -fsSL -o russian_trusted_root_ca.crt https://gu-st.ru/content/lending/russian_trusted_root_ca_pem.crt
+```
+
+Проверьте, что скачан нужный сертификат:
+
+```bash
+openssl x509 -in russian_trusted_root_ca.crt -noout -subject -fingerprint -sha256
+```
+
+Ожидаемые значения: `subject=C=RU, O=The Ministry of Digital Development and Communications, CN=Russian Trusted Root CA` и отпечаток SHA-256 `D2:6D:2D:02:31:B7:C3:9F:92:CC:73:85:12:BA:54:10:35:19:E4:40:5D:68:B5:BD:70:3E:97:88:CA:8E:CF:31`.
+
+Этот же сертификат можно извлечь из цепочки сайта:
+
+```bash
+openssl s_client -connect www.voloblgaz.ru:443 -servername www.voloblgaz.ru -showcerts </dev/null 2>/dev/null
+```
+
+Последний сертификат в выводе с `CN=Russian Trusted Root CA` и есть нужный корневой сертификат — сохраните его вместе со строками `-----BEGIN CERTIFICATE-----` и `-----END CERTIFICATE-----` в файл.
+
+Установка в системное хранилище:
+
+**Ubuntu / Debian:**
+
+```bash
+sudo cp russian_trusted_root_ca.crt /usr/local/share/ca-certificates/
+sudo update-ca-certificates
+```
+
+**Fedora / RHEL:**
+
+```bash
+sudo cp russian_trusted_root_ca.crt /etc/pki/ca-trust/source/anchors/
+sudo update-ca-trust
+```
+
+**Windows (PowerShell, для текущего пользователя):**
+
+```powershell
+Import-Certificate -FilePath .\russian_trusted_root_ca.crt -CertStoreLocation Cert:\CurrentUser\Root
+```
+
+**macOS:**
+
+```bash
+sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain russian_trusted_root_ca.crt
+```
+
+Проверьте подключение после установки:
+
+```bash
+curl -I https://www.voloblgaz.ru/
+```
+
+Если менять системное хранилище не хочется, можно собрать отдельный бандл и указать его через `SSL_CERT_FILE`:
+
+```bash
+cat /etc/ssl/certs/ca-certificates.crt russian_trusted_root_ca.crt > "$HOME/ca-bundle-with-russian.pem"
+SSL_CERT_FILE="$HOME/ca-bundle-with-russian.pem" uv run python main.py
+```
 
 ## Установка
 
